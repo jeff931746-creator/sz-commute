@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#102a43">
-<title>四号线今天有座吗？ 3D · 深圳通勤挑战</title>
+<title>四号线今天有座吗？ 3D 碰撞版 · 深圳通勤挑战</title>
 <meta name="description" content="从龙华到会展中心，看谁先收脚起身，点乘客抢占空位。今天你能坐几站？">
 <meta property="og:title" content="四号线今天有座吗？ · 3D 抢座">
 <style>
@@ -117,6 +117,8 @@ h1 span{color:var(--sun);text-shadow:0 3px 0 #ed7d1a}
  .seat{font-size:12px;min-width:26px;padding:3px}
  .layer{justify-content:flex-start}.panel{width:min(90%,318px)}#ticket{max-height:54vh}
 }
+.seat.bash{background:#e73f34;color:white;box-shadow:0 0 0 3px #ffda35,0 3px 8px #0007}
+#impact{pointer-events:none;position:fixed;transform:translate(-50%,-50%) rotate(-9deg);z-index:3;white-space:nowrap;font-weight:1000;font-size:clamp(25px,6vw,40px);-webkit-text-stroke:5px #102842;paint-order:stroke fill;text-shadow:0 4px 0 #102842}
 </style></head>
 <body data-page="home">
 <canvas id="view" aria-label="四号线 3D 车厢，点乘客或按 1 到 4 站位"></canvas>
@@ -127,15 +129,15 @@ h1 span{color:var(--sun);text-shadow:0 3px 0 #ed7d1a}
 <button aria-label="音效" id="audio"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="sound" d="M16 8q4 4 0 8m3-11q7 7 0 14"/><path class="off" d="m16 9 6 6m0-6-6 6"/></svg></button>
 </nav>
 <div class="home" id="brand"><div class="linebadge">四号线 <b>3D</b></div><h1>今天<i class="cut"></i><span>有座</span>吗？</h1></div>
-<div class="home" id="launch"><small>看谁准备下车，点一下提前站位</small><button class="primary" id="go">开始抢座</button>
+<div class="home" id="launch"><small>点乘客站位，被挡再点一次撞开</small><button class="primary" id="go">开始抢座</button>
 <div id="extra"><button id="today">今日同局</button><a href="gangxia.html">岗厦北 · 进阶</a></div><div id="record" hidden></div></div>
 <div class="play hud"><b>4</b>下一站 <span id="station"></span><span id="clock"></span></div>
 <nav class="play"><button id="pause" aria-label="暂停"><svg viewBox="0 0 24 24"><path d="M9 5v14m6-14v14" stroke-width="4"/></svg></button></nav>
 <div class="play" id="route"><i id="bar"></i></div>
-<div id="pick" class="play"></div>
+<div id="pick" class="play"></div><div class="play" id="impact" hidden></div>
 <div id="advice" class="play"><strong id="tip"></strong><span id="help"></span><div id="stage"></div></div>
 <div class="layer pause"><div class="panel"><h2>抢座诀窍</h2>
-<p>黄衣背包的是你。点乘客，自动走位。<br>留意收东西、前倾和收脚的动作。<br>先站稳的人优先，换位就要重新排。</p>
+<p>你穿黄衣。看谁要起身，点他站位。<br>挡路或被抢时，再点同一个人撞开对手。<br>被撞开就丢位，开门时站稳才算赢。</p>
 <button class="primary" id="resume">继续抢座</button><button id="sound"></button><button class="plain back">回到首页</button></div></div>
 <div class="layer result"><div class="panel"><img id="ticket" alt="四号线抢座战报"><button class="primary" id="retry">再抢一局</button>
 <button id="share">分享战报</button><button class="plain back">回到首页</button></div></div>
@@ -799,7 +801,8 @@ function createCommuters(THREE) {
 
 </script>
 <script>
-// A deterministic observation & positioning game. Seats are columns 0..3.
+// Collision edition. Both axes use seat pitches, x=0..3 and z=0 is the front line.
+// The classic 2D race remains independent in v3/seats.js.
 // Decisions use a 120Hz clock. No player is given the outgoing passenger list.
 function makeSeatRace(sound=()=>{}){
   const stations=['龙华','龙胜','上塘','红山','深圳北站','白石龙','民乐','上梅林','莲花北','少年宫','市民中心','会展中心'];
@@ -831,9 +834,10 @@ function makeSeatRace(sound=()=>{}){
     const n=++s.round, spec=route[n];
     s.phase='travel';s.t=s.elapsed=0;s.limit=spec.duration;s.stop=spec.stop;
     s.owners=[-1,-1,-1,-1];s.winners=[-1,-1,-1,-1];
-    s.playerWon=false;s.cause='';s.inMotion=false;s.choice=-1;
+    s.playerWon=false;s.cause='';s.inMotion=false;s.choice=-1;s.hit=null;s.pressure=-1;s.foe=-1;s.armedUntil=-1;
     s.runners=[1.5,.28,2.72].map((x,id)=>({
-      id,x,goal:-1,since:Infinity,pace:0,wander:0,move:0,sitAt:-1,
+      id,x,z:0,goal:-1,since:Infinity,pace:0,move:0,sitAt:-1,
+      blocked:-1,stuck:0,stun:0,guard:0,reload:0,shove:0,bump:0,side:1,knock:null,
       speed:id===0?2.48:id===1?2.16+.065*n:2.38+.075*n,
       think:id===1?.93+rng()*.35:s.limit*(.64+.09*rng()-.018*n),
       next:0,bias:Array.from({length:4},()=>rng()*.39)
@@ -860,7 +864,7 @@ function makeSeatRace(sound=()=>{}){
   function start(seed,daily=false){
     carry=0;rng=makeRandom(seed);
     Object.assign(s,{round:-1,seed:seed>>>0,daily,history:[],changes:0,steps:0,
-      overtaken:0,outfits:[0,0,0,0],result:null});
+      overtaken:0,shoves:0,knocked:0,outfits:[0,0,0,0],result:null});
     nextRound();
   }
   function gestures(){
@@ -884,7 +888,9 @@ function makeSeatRace(sound=()=>{}){
       o.outfit=s.outfits[i];o.stride=0;
     });
   }
-  function lined(a,i){return a.goal===i&&Number.isFinite(a.since)}
+  const gap=.65, eps=1e-6, distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+  const seated=a=>a.goal>=0&&!a.stun&&Math.abs(a.x-a.goal)<eps&&a.z<eps;
+  function lined(a,i){return a.goal===i&&seated(a)&&Number.isFinite(a.since)}
   function assign(){
     for(let i=0;i<4;i++){
       let first=-1,t=Infinity;
@@ -894,28 +900,36 @@ function makeSeatRace(sound=()=>{}){
   }
   function move(a,i){
     if(i===a.goal)return;
-    a.goal=i;a.since=Infinity;
-    if(Math.abs(a.x-i)<.0001){a.x=i;a.since=s.t}
+    a.goal=i;a.since=Infinity;a.blocked=-1;a.stuck=0;
+    if(seated(a)){a.x=i;a.z=0;a.since=s.t}
     assign();
   }
   function tap(i){
     if(s.phase!=='travel'||!Number.isInteger(i)||i<0||i>=4)return false;
     const me=s.runners[0];
-    if(me.goal===i)return false;
+    if(me.goal===i){
+      if(me.stun||me.reload)return false;
+      const other=opponent(me);
+      if(other)return strike(me,other);
+      // Small input buffer for a tap just before shoulders make contact.
+      if(!seated(me)){s.armedUntil=s.t+.135;return true}
+      return false;
+    }
+    s.armedUntil=-1;
     if(me.goal>=0)s.changes++;
-    s.choice=i;me.decision=s.t;move(me,i);sound('tap');return true;
+    s.choice=i;me.decision=s.t;move(me,i);s.foe=-1;s.pressure=-1;sound('tap');return true;
   }
   function choose(a){
     // Both agents have only the animation cues a human can see, positions
     // and a stable preference. Red commits early, purple waits for feet.
-    if(s.t<a.think)return;
+    if(s.t<a.think||a.stun)return;
     const bold=a.id===1;
     a.think=s.t+(bold?.46:.265);
     let best=-1,rank=bold?.46:.86;
     for(let i=0;i<4;i++){
-      const o=s.visible[i],distance=Math.abs(i-a.x);
+      const o=s.visible[i],distance=Math.hypot(i-a.x,a.z);
       let evidence=o.prep*(bold?1.23:.39)+o.lean*(bold?.83:1.08)+o.tuck*1.48+o.rise*2.42-o.fake*4;
-      if(s.owners[i]>-1&&s.owners[i]!==a.id)evidence-=2.77;
+      if(s.owners[i]>-1&&s.owners[i]!==a.id)evidence-=bold?.48:.93;
       if(a.goal===i)evidence+=bold?.64:.24;
       if(distance/a.speed>s.limit-s.t+.04)evidence-=1.1;
       const value=evidence-distance*(bold?.19:.135)+a.bias[i];
@@ -923,23 +937,112 @@ function makeSeatRace(sound=()=>{}){
     }
     if(best>=0&&a.goal!==best)move(a,best);
   }
+  // Sweep a disc along the requested line. Stop at contact; never redirect
+  // the velocity along the obstacle, even for a glancing collision.
+  function advance(a,dx,dz,reach){
+    let free=reach,hit=-1;
+    for(const b of s.runners){
+      if(a===b)continue;
+      const rx=b.x-a.x,rz=b.z-a.z;
+      const along=rx*dx+rz*dz;
+      if(along<=0)continue;
+      const side=rx*dz-rz*dx;
+      if(Math.abs(side)>=gap)continue;
+      const near=along-Math.sqrt(Math.max(0,gap*gap-side*side));
+      if(near<free-eps){free=Math.max(0,near);hit=b.id}
+    }
+    a.x+=dx*free;a.z=Math.max(0,a.z+dz*free);
+    return {free,hit};
+  }
+  const shoveDelay=a=>(a.id===1?1.30:1.13)-.05*s.round;
+  function incoming(a){
+    let first=null,soonest=Infinity;
+    for(const q of s.runners){
+      if(q===a||q.stun||q.blocked!==a.id||distance(q,a)>=gap+.026)continue;
+      const delay=Math.max(q.reload,shoveDelay(q)-q.stuck);
+      // When pinned, counter the earliest attack that can actually be hit.
+      if(!first||(first.guard&&!q.guard)||(Boolean(q.guard)===Boolean(first.guard)&&delay<soonest)){
+        first=q;soonest=delay;
+      }
+    }
+    return first;
+  }
+  function opponent(a,rival=incoming(a)){
+    const close=b=>b&&b!==a&&!b.stun&&distance(a,b)<gap+.026;
+    const b=s.runners[a.blocked];
+    if(close(b))return b;
+    return rival;
+  }
+  function strike(a,b){
+    if(!b||b.guard||b.stun||a.stun||a.reload||distance(a,b)>gap+.026)return false;
+    const side=Math.sign(b.x-a.x)||(b.x<1.5?-1:1);
+    a.side=side;a.shove=.27;a.reload=a.id?1.82:.49;a.guard=.40;
+    a.stuck=0;a.blocked=-1;
+    b.side=side;b.bump=.53;b.stun=b.id?.84:.55;b.guard=b.stun+.18;
+    b.since=Infinity;b.blocked=-1;b.stuck=0;b.move=0;b.shove=0;
+    // Only a physical hit can move a runner away from the front line.
+    // The back of the aisle has room to knock a defender off either end seat.
+    const fromRear=a.z-b.z>.26,rear=b.z>.54||fromRear;
+    const third=s.runners.find(q=>q!==a&&q!==b);
+    let end=b.x+side*(rear?.89:.53);
+    if(rear&&(end<-.06||end>3.06||Math.abs(third.x-end)<gap&&Math.abs(third.z-b.z)<gap))end=b.x-side*.89;
+    end=Math.max(-.055,Math.min(3.055,end));
+    if(fromRear&&a.z<gap+.035)advance(a,0,1,gap+.035-a.z);
+    b.knock={x:end,z:fromRear?0:.96,age:0,from:a.id};
+    if(b.id)b.think=Math.max(b.think,s.t+b.stun+.06);
+    if(!a.id){s.shoves++;s.armedUntil=-1}
+    if(!b.id){s.knocked++;s.armedUntil=-1}
+    s.hit={from:a.id,to:b.id,side,x:(b.x+a.x)/2,z:(b.z+a.z)/2,at:s.t};
+    sound(a.id===0?'slam':b.id===0?'ouch':'thud');
+    assign();contacts();return true;
+  }
+  function contacts(){
+    const me=s.runners[0],rival=incoming(me);
+    s.foe=opponent(me,rival)?.id??-1;
+    s.pressure=rival?.id??-1;
+  }
+  function flight(a){
+    const k=a.knock;if(!k)return;
+    k.age+=step;
+    const dx=k.x-a.x,dz=k.z-a.z,d=Math.hypot(dx,dz);
+    if(k.age>.32||d<eps){a.knock=null;return}
+    // Knockback is an impulse and decelerates. A third body can absorb it.
+    const p=Math.min(1,step/Math.max(step,.30-k.age+step));
+    const {hit}=advance(a,dx/d,dz/d,d*p*(2-p));
+    if(hit>=0&&dz>eps)advance(a,0,1,Math.min(dz,d*p*(2-p)));
+  }
+  function march(a,previous){
+    if(a.stun||a.goal<0)return;
+    const dx=a.goal<0?0:a.goal-a.x,dz=-a.z,d=Math.hypot(dx,dz);
+    let travel=0,hit=-1;
+    if(d>eps){
+      const walk=advance(a,dx/d,dz/d,Math.min(d,a.speed*step));
+      travel=walk.free;hit=walk.hit;
+      a.pace+=travel*6.8;if(!a.id)s.steps+=travel;
+    }
+    if(seated(a)&&!Number.isFinite(a.since)){
+      a.x=a.goal;a.z=0;a.since=previous+travel/a.speed;
+      if(!a.id)sound('tick');
+    }
+    if(hit<0||a.blocked!==hit)a.stuck=0;
+    a.blocked=hit;
+    if(hit>=0)a.stuck+=step;
+    a.move+=((travel>eps?1:0)-a.move)*.19;
+  }
   function raceTick(){
     const previous=s.t;s.t=Math.min(s.limit,s.t+step);gestures();
-    choose(s.runners[1]);choose(s.runners[2]);
     for(const a of s.runners){
-      const dx=a.goal<0?0:a.goal-a.x;
-      const walk=Math.min(Math.abs(dx),a.speed*step);
-      if(walk>0){
-        a.x+=Math.sign(dx)*walk;a.pace+=walk*6.8;
-        if(a.id===0)s.steps+=walk;
-        if(Math.abs(dx)<=walk+.00001){
-          a.x=a.goal;a.since=previous+walk/a.speed;
-          if(!a.id)sound('tick');
-        }
-      }
-      a.move+=((walk>0?1:0)-a.move)*.19;
+      for(const k of ['guard','reload','shove','bump','stun'])a[k]=Math.max(0,a[k]-step);
+      flight(a);
     }
-    assign();
+    choose(s.runners[1]);choose(s.runners[2]);
+    for(const a of s.runners)march(a,previous);
+    assign();contacts();
+    const me=s.runners[0];
+    if(s.t<=s.armedUntil&&s.foe!==-1)strike(me,s.runners[s.foe]);
+    for(const a of s.runners.slice(1)){
+      if(a.goal>=0&&a.blocked!==-1&&a.stuck>=shoveDelay(a))strike(a,s.runners[a.blocked]);
+    }
     const left=s.limit-s.t;
     if(left<1.52&&s.beep===0){s.beep=1;sound('tick')}
     if(left<.64&&s.beep===1){s.beep=2;sound('tick')}
@@ -956,7 +1059,9 @@ function makeSeatRace(sound=()=>{}){
     s.playerWon=me.sitAt!==-1;
     if(s.playerWon)s.cause='won';
     else if(me.goal<0)s.cause='idle';
+    else if(me.stun)s.cause='knocked';
     else if(s.exits.includes(me.goal)&&s.owners[me.goal]>0){s.cause='beaten';s.overtaken++}
+    else if(me.blocked>=0)s.cause='blocked';
     else if(s.inMotion)s.cause='late';
     else s.cause='bluff';
     const advance=s.playerWon?Math.max(0,Math.round((s.limit-me.since)*100)):0;
@@ -1618,6 +1723,13 @@ function makeCast(T, kit) {
     const phase=i*1.83+(passenger?.3:1.5);
     function animate(time,opts={}){
       const {seat=0,prep=0,lean=0,tuck=0,move=0,pace=0,win=0,outfit=0}=opts;
+      const {bump=0,shove=0,brace=0,side=0}=opts;
+      // Recoil takes precedence over a charge, which in turn releases the
+      // guard. Cross-fade the poses without disturbing any seated animation.
+      const active=passenger?0:clamp(1-6*seat), dir=side<0?-1:1;
+      const hit=active*clamp(bump),drive=(active-hit)*clamp(shove);
+      const guard=(active-hit-drive)*clamp(brace);
+      const tension=guard*sin(time*36+phase);
       const t=time+phase, breath=sin(2.47*t), sway=sin(t*1.7), stand=1-seat;
       const still=1-clamp(move),turn=i<2?-1:1;
       const weight=clamp(lean*seat+.49*sin(PI*seat));
@@ -1631,16 +1743,24 @@ function makeCast(T, kit) {
       spine.rotation.x=spine.rotation.x*stand+.044*seat+.51*weight+.01*breath;
       spine.rotation.y=spine.rotation.y*stand+.038*sway*still+.166*weight*turn;
       spine.rotation.z=spine.rotation.z*stand+.025*sway*still+.035*win;
+      // Rotate the free shoulder forward along local +Z. The spine absorbs
+      // the impact; the outer root and both feet remain under game control.
+      spine.rotation.x+=.58*drive+.31*guard+.021*tension-.54*hit;
+      spine.rotation.y+=-.61*drive-.19*guard+dir*.34*hit;
+      spine.rotation.z+=-.17*drive-.075*guard-dir*.39*hit;
       // First glance up, then look in the direction of the doors.
       const read=passenger ? (-.185-.32*prep)*seat : -.25*seat;
-      head.rotation.set(read-.105*stand-.55*weight+.046*breath-.14*win,
-        .091*sin(t*1.45)+turn*(ready*.15+weight*.23),.038*sway-.11*win);
-      const blink=clamp((sin(t*1.88)-.984)*68);
-      eyes.scale.set(1.07,(1-blink*.95)*(1+.16*ready),1);
-      mouth.scale.set(1+.18*win,.32+.77*win+.33*weight+.06*breath,1);
+      head.rotation.set(read-.105*stand-.55*weight+.046*breath-.14*win-.21*drive-.13*guard+.11*hit,
+        .091*sin(t*1.45)+turn*(ready*.15+weight*.23)+.38*drive+.16*guard-dir*.24*hit,
+        .038*sway-.11*win+.11*drive+dir*.16*hit);
+      const blink=clamp((sin(t*1.88)-.984)*68)*(1-hit);
+      eyes.scale.set(1.07+.08*hit,(1-blink*.95)*(1+.16*ready+.24*hit-.51*drive-.27*guard),1);
+      mouth.scale.set(1+.18*win+.15*guard-.14*hit,.32+.77*win+.33*weight+.06*breath+1.56*hit+.59*drive,1);
       if(backpack){
         backpack.scale.z=1-.72*seat;
         backpack.position.z=-.183+.075*seat;
+        backpack.position.y+=.039*hit-.017*drive;
+        n.charm.rotation.z+=dir*.88*hit-.69*drive+.09*tension;
       }
       if(prop)prop(t,prep,weight,seat,limbs);
       for(const a of limbs){
@@ -1672,6 +1792,19 @@ function makeCast(T, kit) {
           upper.rotation.set(mix(upper.rotation.x,angle,sitting),0,
             mix(upper.rotation.z,s*(carry?.21:.09-.43*cheer),sitting),'ZYX');
           lower.rotation.x=mix(lower.rotation.x,carry?-1.49:-.62-.79*cheer,sitting);
+          const action=hit+drive+guard;
+          if(action>0){
+            const lead=s>0, flung=s===dir;
+            const windup=carry?.25:lead?-.81:-.57;
+            const thrust=lead?-.89:.53;
+            const recoil=carry?-.1:flung?-.48:-.21;
+            const spread=carry?.88:flung?1.57:1.16;
+            upper.rotation.set(upper.rotation.x*(1-action)+guard*windup+drive*thrust+hit*recoil,
+              lead?-.33*guard-.17*drive:0,
+              upper.rotation.z*(1-action)+s*(guard*(carry?.36:.25)+drive*(carry?.38:.29)+hit*spread),'ZYX');
+            lower.rotation.x=lower.rotation.x*(1-action)-guard*(carry?1.65:1.04)
+              -drive*(carry?1.81:lead?1.48:1.07)-hit*(carry?1.19:flung?.31:.66);
+          }
           if(carry){
             coffee.quaternion.copy(hips.quaternion).multiply(spine.quaternion)
               .multiply(upper.quaternion).multiply(lower.quaternion).invert();
@@ -1721,6 +1854,10 @@ function makeTrainView(T,canvas) {
   const confetti=Array.from({length:48},(_,i)=>{
     const m=new T.Mesh(new T.BoxGeometry(.035,.076,.009),solid([0xff434d,0xffce11,0x00e5c2,0xffffff][i%4]));scene.add(m);return m;
   });
+  const burst=Array.from({length:11},(_,i)=>{
+    const m=new T.Mesh(new T.BoxGeometry(.038,.17,.036),solid(i%2?0xffe046:0xfffaf0));
+    scene.add(m);return m;
+  });
   const pos=new T.Vector3();
   let w,h,now=0,focus=0,pan=0,lastRound=-2,homeMix=1,camX=0,camY=0;
   const project=(x,y,z)=>{
@@ -1765,6 +1902,11 @@ function makeTrainView(T,canvas) {
     const baseline=mix(wide?.35:.392,wide?.418:.446,homeMix);
     cam.projectionMatrix.elements[9]=mix(2*baseline-1,-.018,zoom);
     cam.projectionMatrix.elements[8]=wide?-.19*homeMix:0;
+    if(!home&&s.hit){
+      const t=s.t-s.hit.at+(doors?s.elapsed:0),weight=1-smooth(t/.19);
+      cam.position.x+=sin(73*t)*weight*.036*s.hit.side;
+      cam.position.y+=sin(52*t)*weight*.027;
+    }
     cam.updateMatrixWorld();
   }
   function movePassengers(s,doors,home) {
@@ -1783,34 +1925,20 @@ function makeTrainView(T,canvas) {
     });
   }
   function stations(s,doors,home,dt,reset) {
-    // Keep sideways travel independent from nearby runners. Use the aisle's
-    // depth to pass: those already lined up stay in front, late arrivals queue behind.
-    const lanes=home?[{id:0,x:1.5,move:0,pace:0,goal:-1,since:Infinity,sitAt:-1}]:s.runners;
-    const plans=lanes.map(a=>{
-      const lined=a.goal>=0&&Number.isFinite(a.since);
-      const first=lined&&s.owners[a.goal]===a.id;
-      const dx=a.goal<0?0:a.goal-a.x;
-      const ahead=a.x+Math.sign(dx)*min(abs(dx),.39);
-      return {a,first,lined,dx,ahead,d:0,x:sx(a.x)*.93};
-    });
-    plans.sort((p,q)=>Number(q.first)-Number(p.first)||Number(q.lined)-Number(p.lined)||p.a.since-q.a.since||p.a.id-q.a.id);
-    for(let j=0;j<plans.length;j++){
-      const p=plans[j];
-      for(let i=0;i<j;i++){
-        const q=plans[i],before=p.a.x-q.a.x,after=p.ahead-q.ahead;
-        const separation=before*after<=0?0:min(abs(before),abs(after));
-        if(separation<.83)p.d=max(p.d,q.d+.54*smooth((.83-separation)/.56));
-      }
-      const side=p.x>.1?-1:1;
-      const offset=side*p.d*.48;
-      const approach=doors&&p.a.sitAt>=0?smooth((s.elapsed-.33)/.75):0;
-      const a=p.a, actor=runners[a.id], z0=(home?2.20:p.first?2.05:2.10)+p.d*.70+(a.id===0&&!p.first?.04:0);
-      const aimX=p.x+offset, aimZ=z0;
-      const travel=reset?1:1-Math.exp(-dt*13);
-      actor.x=mix(actor.x,aimX,reset||p.d<.01&&actor.depth<.01?1:travel);
-      actor.z=mix(actor.z,aimZ,travel);actor.depth=p.d;
-      const dir=PI-Math.sign(p.dx)*a.move*1.40;
-      actor.yaw=mix(actor.yaw,dir,reset?1:1-Math.exp(-dt*15));
+    // No cosmetic lane offsets. Every footprint is at its solid body's coordinates.
+    const lanes=home?[{id:0,x:1.5,z:0,move:0,pace:0,goal:-1,blocked:-1,sitAt:-1}]:s.runners;
+    for(const a of lanes){
+      const actor=runners[a.id],approach=doors&&a.sitAt>=0?smooth((s.elapsed-.33)/.75):0;
+      actor.x=sx(a.x);actor.z=home?2.20:2.05+a.z*.76;
+      const after=doors?s.elapsed:0;
+      const impact=Math.max(0,(a.bump||0)-after),thrust=Math.max(0,(a.shove||0)-after);
+      const bump=smooth(impact/.41),shove=smooth(thrust/.235);
+      const brace=!doors&&a.blocked>=0?smooth(a.stuck/.17):0;
+      const other=!home&&!doors&&(a.blocked>=0?s.runners[a.blocked]:s.runners.find(b=>b.blocked===a.id));
+      const dx=other?other.x-a.x:a.goal<0?0:a.goal-a.x;
+      const face=shove>.25?a.side:Math.sign(dx);
+      const dir=PI-face*(thrust?1.37:other?1.04:a.move*1.34)*(1-bump*.6);
+      actor.yaw=mix(actor.yaw,dir,reset?1:1-Math.exp(-dt*(thrust?36:17)));
       const turn=doors&&a.sitAt>=0?smooth((s.elapsed-.79)/.43):0;
       const seated=doors&&a.sitAt>=0?smooth((s.elapsed-1.04)/.36):0;
       const x=mix(actor.x,sx(a.sitAt),approach);
@@ -1818,12 +1946,27 @@ function makeTrainView(T,canvas) {
       const scale=mix(home?.905:a.id===0?.865:.815,1,approach);
       const yaw=mix(actor.yaw,0,turn);
       const move=doors?sin(PI*approach):a.move;
-      place(actor,x,z,yaw,scale,{seat:seated,move,pace:a.pace+approach*13,win:doors&&a.id===0?seated*smooth((s.elapsed-1.28)/.25):0});
+      place(actor,x,z,yaw,scale,{seat:seated,move,brace,bump,shove,side:a.side||1,pace:a.pace+approach*13,win:doors&&a.id===0?seated*smooth((s.elapsed-1.28)/.25):0});
+      const jump=min(1,(.53-impact)/.345);
+      actor.root.position.y=.44*4*jump*(1-jump);
+      actor.root.rotation.z=bump*(a.side||1)*.28;
+      actor.shade.material.opacity=.83-.53*actor.root.position.y;
+      actor.halo.material.color.setHex(brace>.1&&a.id===0?0xff7334:colors[a.id]);
       actor.halo.scale.setScalar((a.id===0?1:.88)*(1+.045*sin(now*6)));
       actor.halo.visible=!home&&approach<.38;
       if(!a.id){
         actor.foot=project(x,.02,z+.19);
         actor.pin=project(x,scale*.78,z+.30);
+      }
+    }
+    const hit=!home&&s.hit,age=hit?s.t-hit.at+(doors?s.elapsed:0):2;
+    for(let i=0;i<burst.length;i++){
+      const m=burst[i];m.visible=age<.35;
+      if(m.visible){
+        const a=i*2*PI/burst.length, u=age/.35, r=.15+.60*u;
+        m.position.set(sx(hit.x)+r*cos(a),.94+r*sin(a),2.14+.76*hit.z+.12*sin(i*47));
+        m.rotation.z=a-PI*.5;m.scale.setScalar(1.45*(1-u*u));
+        m.material.color.setHex(i%2?(hit.to===0?0xff554f:0xffbe20):0xffffe9);
       }
     }
     for(const actor of runners.slice(1)){
@@ -1858,7 +2001,9 @@ function makeTrainView(T,canvas) {
     movePassengers(s,doors,home);stations(s,doors,home,dt,reset);
     const seats=riders.map((_,i)=>({top:project(sx(i),1.81,.12),center:project(sx(i),.8,.2),bottom:project(sx(i),0,.49)}));
     renderer.render(scene,cam);
-    return {seats,hero:runners[0].foot,pin:runners[0].pin};
+    const hit=!home&&s.hit;
+    const flash=hit?project(sx(hit.x),1.68,2.05+hit.z*.76):null;
+    return {seats,hero:runners[0].foot,pin:runners[0].pin,flash};
   }
   return {resize,render};
 }
@@ -1884,7 +2029,14 @@ function makeTrainView(T,canvas) {
   }
   function sound(key){
     if(!audio||ctx?.state!=='running')return;
-    const notes=({tap:[526],bell:[784,659,523],tick:[955],bad:[349,278],perfect:[660,880,988,1320],good:[554,659,831]})[key];
+    if(['slam','ouch','thud'].includes(key)){
+      const t=ctx.currentTime,hit=ctx.createOscillator(),g=ctx.createGain();
+      hit.type='triangle';hit.frequency.setValueAtTime(key==='slam'?340:185,t);
+      hit.frequency.exponentialRampToValueAtTime(46,t+.145);
+      g.gain.setValueAtTime(key==='thud'?.14:.36,t);g.gain.exponentialRampToValueAtTime(.001,t+.22);
+      hit.connect(g);g.connect(ctx.destination);hit.start(t);hit.stop(t+.23);return;
+    }
+    const notes=({tap:[526],bell:[784,659,523],tick:[955],bad:[349,278],perfect:[660,880,988,1320],good:[554,659,831]})[key]||[];
     notes.forEach((n,i)=>{
       const osc=ctx.createOscillator(),envelope=ctx.createGain(),t=ctx.currentTime+i*.10;
       osc.frequency.value=n;osc.type='sine';envelope.gain.setValueAtTime(.001,t);
@@ -1932,25 +2084,42 @@ function makeTrainView(T,canvas) {
     if(s.phase!=='travel'){
       const stops=s.exits.map(j=>j+1).join('、')+' 号下车';
       if(s.playerWon)return ['抢到了！坐 '+(11-s.stop)+' 站','在'+stations[s.stop]+'坐下，提前 '+(s.history.at(-1).advance/100).toFixed(2)+' 秒站稳'];
-      const reason={beaten:names[owner]+'先到 '+num,late:'开门时还没走到',idle:'这站没站位',bluff:num+' 没下车'};
+      const reason={knocked:'被撞开了，没站稳',blocked:'被挡住了，没赶上',beaten:names[owner]+'守住了 '+num,late:'开门时还没走到',idle:'这站没站位',bluff:num+' 没下车'};
       return [reason[s.cause],stops+(s.round===4?' · 到终点了':' · 下一次在'+stations[route[s.round+1].stop])];
     }
     if(i<0){
       if(s.stop===4)return ['这站有两人下车','挑一个对手还没站稳的位置'];
-      if(s.t<1.8&&s.round===0)return ['你穿黄衣，点乘客站位','开门前先站到下车的人面前'];
+      if(s.t<1.8&&s.round===0)return ['你穿黄衣，点乘客站位','被挡住了，就再点一次同一位乘客'];
       if(s.limit-s.t<1.5)return ['快开门了！','点准备起身的人，先到先坐'];
       return ['谁在准备下车？','看谁收好东西、身体前倾、双脚往回收'];
     }
-    if(owner===0)return [num+'，你排第一','看准了就别动，换位会让出第一'];
-    if(owner>0)return [names[owner]+'比你先到 '+num,'点其他乘客改道，可以从旁边绕过去'];
-    return ['正在赶往 '+num,'还有 '+(Math.abs(s.runners[0].x-i)/s.runners[0].speed).toFixed(1)+' 秒到位，随时可以改道'];
+    const p=s.runners[0];
+    if(p.stun)return ['被撞开了！','站稳后继续抢 '+num+'，也可以点别处换位'];
+    if(s.foe>=0){
+      const other=names[s.foe];
+      if(p.reload||s.runners[s.foe].guard)return ['贴身争抢中','准备再点 '+num+' 撞开'+other];
+      if(p.blocked>=0)return [other+'挡路了！','再点 '+num+'，撞开'+other];
+      return [other+'要撞你！','再点 '+num+' 反击，守住位置'];
+    }
+    if(owner===0)return [num+'，你排第一','有人来抢，再点同一位乘客反击'];
+    if(owner>0)return [names[owner]+'占了 '+num,'靠近后再点 '+num+'，把对手撞开'];
+    return ['正在赶往 '+num,'被挡住就再点 '+num+'，也可以随时换位'];
   }
   function text(el,value){if(el.textContent!==value)el.textContent=value}
   function hud(){
     const doors=s.phase!=='travel',remain=s.limit-s.t;
     text($('station'),stations[s.stop]);$('clock').classList.toggle('soon',remain<=1.5&&!doors);
     text($('clock'),doors?'已到站':remain.toFixed(1)+' 秒开门');
-    text($('stage'),(s.daily?'今日同局':'随机挑战')+'　·　第 '+(s.round+1)+' / 5 次机会');
+    text($('stage'),(s.daily?'今日同局':'随机挑战')+'　·　'+(s.round+1)+' / 5　·　撞开 '+s.shoves+' 次');
+    const call=$('impact'),hit=s.hit;
+    call.hidden=doors||!hit||!frame.flash||s.t-hit.at>.51;
+    if(!call.hidden){
+      const p=(s.t-hit.at)/.51;
+      text(call,hit.from===0?'撞开！':hit.to===0?'被撞了！':'砰！');
+      call.style.color=hit.to===0?'#ff8076':'#ffdf4e';
+      call.style.opacity=Math.min(1,4*(1-p));
+      anchor(call,{x:Math.min(innerWidth-56,Math.max(56,frame.flash.x)),y:frame.flash.y-p*32});
+    }
     nodes.forEach((el,i)=>{const cls=i===s.round?'now':i<s.round?'passed':'';if(el.className!==cls)el.className=cls});
     $('bar').style.width=s.round*20+'%';
     const lines=advice();
@@ -1962,12 +2131,14 @@ function makeTrainView(T,canvas) {
       const owner=s.owners[i],leaving=doors&&s.exits.includes(i);
       el.classList.toggle('mine',!doors&&s.choice===i);
       el.style.setProperty('--tone',leaving?'#65fcdf':colors[owner]||'#fffef0');
-      text(el,leaving?'下车':(i+1)+(owner<0?' 号':' · '+names[owner]));
+      const ready=!doors&&s.choice===i&&s.foe>=0&&!s.runners[0].reload&&!s.runners[s.foe].guard;
+      el.classList.toggle('bash',ready);
+      text(el,leaving?'下车':ready?(i+1)+' · 撞！':(i+1)+(owner<0?' 号':' · '+names[owner]));
     });
     me.hidden=doors;
     const crowded=frame.hero.y>innerHeight*.78;
     const mark=crowded?frame.pin:frame.hero;
-    anchor(me,{x:mark.x,y:Math.min(mark.y,innerHeight*.78)},crowded?-11:-4);
+    anchor(me,{x:Math.max(24,Math.min(innerWidth-24,mark.x)),y:Math.min(mark.y,innerHeight*.78)},crowded?-11:-4);
   }
   function draw(dt){
     frame=view.render(s,mode==='home',dt,mode==='home'?'龙胜':stations[s.stop]);
